@@ -9,21 +9,34 @@ npm ci
 npm run web
 ```
 
-## Publication sur GitHub Pages
+## Publication sur le serveur personnel
 
-Le workflow `.github/workflows/pages.yml` construit le site à chaque changement sur la branche `main`. Dans les réglages du dépôt GitHub, ouvrir **Settings → Pages** et sélectionner **GitHub Actions** comme source. Le site sera accessible à l'adresse `https://<compte>.github.io/<nom-du-depot>/`.
+L'interface web sera servie à `https://jjsch.ddns.net/suiviallergies/` et l'API à `https://jjsch.ddns.net/suiviallergies-api/`. Les deux chemins passent par Caddy vers le même processus Node.js. MariaDB reste accessible seulement depuis le serveur.
 
 Pour vérifier l'export localement :
 
 ```bash
-$env:GITHUB_PAGES_BASE_PATH = '/<nom-du-depot>'
+$env:WEB_BASE_PATH = '/suiviallergies'
+$env:EXPO_PUBLIC_API_URL = 'https://jjsch.ddns.net/suiviallergies-api'
 npm run build:web
 ```
 
-La configuration ajuste automatiquement le chemin des ressources pour le sous-répertoire du dépôt.
+La configuration ajuste les chemins des ressources pour le sous-répertoire public. Le dossier `dist` et le dossier `server` doivent être présents ensemble sur le serveur.
+
+## API MariaDB
+
+Voir [server/README.md](server/README.md) pour l'installation de l'API Node.js derrière Caddy, la création de la base MariaDB, les clés Web Push et le démarrage du service. Les identifiants MariaDB et les clés privées restent exclusivement sur le serveur dans `server/.env`.
+
+Au premier accès avec un compte, si le compte est vide, le journal présent dans le navigateur est importé automatiquement. Un compte déjà renseigné conserve ses données serveur. L'application utilise une version de journal pour signaler un conflit si deux appareils modifient simultanément les mêmes données.
+
+Pour les notifications sur iPhone, ajouter le site à l'écran d'accueil, ouvrir l'application depuis son icône puis autoriser les notifications dans **Traitement**. Le rappel est envoyé si aucune prise n'est renseignée après le délai choisi. Le délai se règle dans l'application. Les notifications exigent que le serveur API et son processus de rappel restent en marche.
+
+Le bouton de calendrier prépare un lien `webcal:` pour abonner Calendrier iOS à tous les rendez-vous. L'abonnement est en lecture seule et son URL privée donne accès aux détails des rendez-vous à quiconque la possède.
 
 ## Données et limites
 
-Les données de suivi restent dans le stockage de ce navigateur. Elles ne sont ni synchronisées entre appareils ni sauvegardées sur GitHub. Un autre navigateur ou la suppression des données du site affichera un journal vide : exportez régulièrement le journal en Excel ou PDF pour conserver une copie. Les fichiers exportés contiennent des données de santé.
+Dans la version avec compte, les données sont stockées dans MariaDB sur le serveur personnel et synchronisées entre les appareils connectés. Elles ne sont pas sauvegardées sur GitHub. Exportez régulièrement le journal en Excel ou PDF pour conserver une copie indépendante. Les fichiers exportés contiennent des données de santé.
 
-Sur le web, le PDF s'obtient avec **Journal → Ouvrir le journal imprimable**, puis la fonction d'impression du navigateur. Les rendez-vous peuvent être exportés sous forme de fichier `.ics` ; l'ajout direct au calendrier iPhone est propre à une application native.
+L'usage par plusieurs personnes implique un examen du cadre de l'hébergement de données de santé et des protections opérationnelles du serveur avant ouverture des inscriptions.
+
+Sur le web, le PDF s'obtient avec **Journal → Ouvrir le journal imprimable**, puis la fonction d'impression du navigateur.

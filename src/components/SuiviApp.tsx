@@ -6,26 +6,28 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { StatusBar } from 'expo-status-bar';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { journalPdfHtml } from './journalPdf';
 import { journalXlsx } from './journalXlsx';
 import { appointmentIcs, appointmentTimes } from './appointmentCalendar';
 import { downloadWebFile, openPrintableJournal } from './webDownload';
+import { apiRequest, apiUrl, registerWorker, vapidKeyBytes } from './cloudApi';
 
 type Symptom = 'Conjonctivite' | 'Rhinite' | 'Toux' | 'Asthme' | 'Toux / asthme';
 type Day = { prise?: 'faite' | 'oubliée'; symptomatique?: boolean; symptomes: Symptom[]; note: string; rdvHeure: string; rdvMedecin: string };
-type Profile = { nom: string; allergene: string; dose: string; heure: string; medecin: string; telephone?: string; email?: string; adresse?: string };
+type Profile = { nom: string; allergene: string; dose: string; heure: string; medecin: string; telephone?: string; email?: string; adresse?: string; rappelActif?: boolean; rappelMinutes?: number; timezone?: string };
 type Data = { profile: Profile; jours: Record<string, Day> };
 const emptyDay: Day = { symptomes: [], note: '', rdvHeure: '', rdvMedecin: '' };
-const initial: Data = { profile: { nom: '', allergene: '', dose: '', heure: '', medecin: '', telephone: '', email: '', adresse: '' }, jours: {} };
+const initial: Data = { profile: { nom: '', allergene: '', dose: '', heure: '', medecin: '', telephone: '', email: '', adresse: '', rappelActif: false, rappelMinutes: 60, timezone: 'Europe/Paris' }, jours: {} };
 const symptoms: Symptom[] = ['Conjonctivite', 'Rhinite', 'Toux', 'Asthme'];
 const months = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const navy = '#19304D', blue = '#1479A8', green = '#16866F', coral = '#E77B70', muted = '#607183';
 const keyOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dateOf = (key: string) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d); };
 const labelOf = (key: string) => { const d = dateOf(key); return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`; };
+const draftKey = (name: string) => `suivi-allergies-brouillon:${name}`;
 
 function Field({ label, value, change, hint, multi = false }: { label: string; value: string; change: (v: string) => void; hint?: string; multi?: boolean }) {
   return <View style={s.field}><Text style={s.label}>{label}</Text><TextInput style={[s.input, multi && s.multi]} value={value} onChangeText={change} placeholder={hint} placeholderTextColor="#8A98A4" multiline={multi} textAlignVertical={multi ? 'top' : 'center'} /></View>;
@@ -37,14 +39,183 @@ function Choice({ text, active, press, color = blue }: { text: string; active: b
 export default function App() {
   const [data, setData] = useState<Data>(initial);
   const [ready, setReady] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [registrationCode, setRegistrationCode] = useState('');
+  const [registering, setRegistering] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [syncMessage, setSyncMessage] = useState('');
+  const [vapidPublicKey, setVapidPublicKey] = useState('');
+  const [registrationEnabled, setRegistrationEnabled] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [calendarLink, setCalendarLink] = useState('');
+  const [recoverableDraft, setRecoverableDraft] = useState<Data | null>(null);
+  const versionRef = useRef(0);
+  const lastSavedRef = useRef('');
+  const savingRef = useRef(false);
+  const pendingRef = useRef<Data | null>(null);
+  const currentDataRef = useRef(data);
+  currentDataRef.current = data;
+  const flushCloud = useCallback(async () => {
+    if (savingRef.current || !pendingRef.current || !signedIn) return;
+    savingRef.current = true;
+    const snapshot = pendingRef.current;
+    pendingRef.current = null;
+    try {
+      const result = await apiRequest<{ version: number }>('/data', 'PUT', { data: snapshot, version: versionRef.current });
+      versionRef.current = result.version;
+      lastSavedRef.current = JSON.stringify(snapshot);
+      if (JSON.stringify(currentDataRef.current) === lastSavedRef.current) void AsyncStorage.removeItem(draftKey(username));
+      setSyncMessage('Journal synchronisé.');
+    } catch (error) {
+      setSyncMessage(error instanceof Error ? error.message : 'Enregistrement impossible');
+      pendingRef.current = null;
+    } finally {
+      savingRef.current = false;
+      if (pendingRef.current) void flushCloud();
+    }
+  }, [signedIn, username]);
   const [exporting, setExporting] = useState(false);
   const [selected, setSelected] = useState(keyOf(new Date()));
   const [month, setMonth] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const { tab: tabParam } = useLocalSearchParams<{ tab?: string }>();
   const tab = tabParam === 'journal' || tabParam === 'traitement' ? tabParam : 'calendrier';
   const setTab = (next: 'calendrier' | 'journal' | 'traitement') => router.setParams({ tab: next });
-  useEffect(() => { AsyncStorage.getItem('suivi-allergies-v1').then(raw => { if (raw) { const saved = JSON.parse(raw); if (saved.profile && saved.jours) setData(saved); } }).catch(() => Alert.alert('Données indisponibles', 'Le journal enregistré n’a pas pu être chargé.')).finally(() => setReady(true)); }, []);
-  useEffect(() => { if (ready) AsyncStorage.setItem('suivi-allergies-v1', JSON.stringify(data)).catch(() => Alert.alert('Enregistrement impossible', 'Les dernières modifications n’ont pas été sauvegardées.')); }, [data, ready]);
+  useEffect(() => {
+    if (Platform.OS === 'web' && apiUrl) {
+      apiRequest<{ vapidPublicKey: string; registrationEnabled: boolean }>('/config').then(result => { setVapidPublicKey(result.vapidPublicKey); setRegistrationEnabled(result.registrationEnabled); }).catch(() => setSyncMessage('Serveur inaccessible.'));
+      void loadCloud();
+      return;
+    }
+    AsyncStorage.getItem('suivi-allergies-v1').then(raw => { if (raw) { const saved = JSON.parse(raw); if (saved.profile && saved.jours) setData(saved); } }).catch(() => Alert.alert('Données indisponibles', 'Le journal enregistré n’a pas pu être chargé.')).finally(() => setReady(true));
+  }, []);
+  useEffect(() => {
+    if (!ready) return;
+    if (Platform.OS === 'web' && apiUrl) {
+      if (!signedIn || JSON.stringify(data) === lastSavedRef.current) return;
+      void AsyncStorage.setItem(draftKey(username), JSON.stringify({ version: versionRef.current, data }));
+      const timeout = window.setTimeout(() => { pendingRef.current = data; void flushCloud(); }, 600);
+      return () => window.clearTimeout(timeout);
+    }
+    AsyncStorage.setItem('suivi-allergies-v1', JSON.stringify(data)).catch(() => Alert.alert('Enregistrement impossible', 'Les dernières modifications n’ont pas été sauvegardées.'));
+  }, [data, ready, signedIn, username, flushCloud]);
+
+  async function loadCloud() {
+    setReady(false);
+    setRecoverableDraft(null);
+    try {
+      const result = await apiRequest<{ username: string; data: Data; version: number }>('/data');
+      let cloudData = result.data;
+      let version = result.version;
+      let importWarning = '';
+      let hasUnmergedDraft = false;
+      let unmergedDraft: Data | null = null;
+      try {
+        const draftRaw = await AsyncStorage.getItem(draftKey(result.username));
+        if (draftRaw) {
+          const draft = JSON.parse(draftRaw) as { data: Data; version: number };
+          if (draft.data?.profile && draft.data?.jours && JSON.stringify(draft.data) !== JSON.stringify(cloudData)) {
+            hasUnmergedDraft = true;
+            unmergedDraft = draft.data;
+            if (draft.version === version) {
+              const saved = await apiRequest<{ version: number }>('/data', 'PUT', draft);
+              cloudData = draft.data;
+              version = saved.version;
+              await AsyncStorage.removeItem(draftKey(result.username));
+              hasUnmergedDraft = false;
+              unmergedDraft = null;
+            } else {
+              setRecoverableDraft(draft.data);
+              importWarning = 'Une copie non synchronisée existe dans ce navigateur. Exportez-la depuis le Journal avant de la comparer aux données du serveur.';
+            }
+          } else {
+            await AsyncStorage.removeItem(draftKey(result.username));
+          }
+        }
+      } catch (error) {
+        setRecoverableDraft(unmergedDraft);
+        importWarning = error instanceof Error ? `Récupération du brouillon impossible : ${error.message}` : 'Récupération du brouillon impossible';
+      }
+      try {
+        const rawLocal = await AsyncStorage.getItem('suivi-allergies-v1');
+        if (rawLocal && !hasUnmergedDraft && !Object.keys(cloudData.jours || {}).length && !cloudData.profile.nom) {
+          const local = JSON.parse(rawLocal) as Data;
+          if (local.profile && local.jours && (Object.keys(local.jours).length || local.profile.nom)) {
+            const imported = { ...local, profile: { ...initial.profile, ...local.profile, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Paris' } };
+            const saved = await apiRequest<{ version: number }>('/data', 'PUT', { data: imported, version });
+            cloudData = imported;
+            version = saved.version;
+          }
+        }
+      } catch (error) {
+        importWarning = error instanceof Error ? `Import local impossible : ${error.message}` : 'Import local impossible';
+      }
+      versionRef.current = version;
+      lastSavedRef.current = JSON.stringify(cloudData);
+      setData(cloudData);
+      setSignedIn(true);
+      setUsername(result.username);
+      setSyncMessage(importWarning || 'Journal synchronisé.');
+      void registerWorker().then(async registration => {
+        const subscription = await registration.pushManager.getSubscription();
+        setPushEnabled(!!subscription);
+      }).catch(() => {});
+    } catch (error) {
+      setSignedIn(false);
+      setSyncMessage(error instanceof Error && error.message !== 'Connexion nécessaire' ? error.message : '');
+    } finally { setReady(true); }
+  }
+
+  async function authenticate() {
+    if (authBusy) return;
+    setAuthBusy(true);
+    try {
+      await apiRequest(registering ? '/auth/register' : '/auth/login', 'POST', { username: username.trim(), password, ...(registering ? { code: registrationCode } : {}) });
+      setPassword('');
+      setRegistrationCode('');
+      await loadCloud();
+    } catch (error) { setSyncMessage(error instanceof Error ? error.message : 'Connexion impossible'); }
+    finally { setAuthBusy(false); }
+  }
+
+  async function togglePush() {
+    if (!signedIn || !vapidPublicKey) return;
+    try {
+      if (!('Notification' in window)) throw new Error('Notifications indisponibles sur cet appareil');
+      const permissionPromise = Notification.permission === 'default' ? Notification.requestPermission() : Promise.resolve(Notification.permission);
+      const registration = await registerWorker();
+      const existing = await registration.pushManager.getSubscription();
+      if (existing) {
+        await apiRequest('/push/subscription', 'DELETE', { endpoint: existing.endpoint });
+        await existing.unsubscribe();
+        setPushEnabled(false);
+        return;
+      }
+      const permission = await permissionPromise;
+      if (permission !== 'granted') throw new Error('Autorisation des notifications refusée');
+      const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes(vapidPublicKey) });
+      await apiRequest('/push/subscription', 'POST', subscription.toJSON());
+      setPushEnabled(true);
+    } catch (error) { setSyncMessage(error instanceof Error ? error.message : 'Notifications indisponibles. Sur iPhone, ajoutez d’abord l’application à l’écran d’accueil.'); }
+  }
+
+  async function prepareCalendarLink() {
+    if (!signedIn) return;
+    try {
+      const result = await apiRequest<{ url: string }>('/calendar/link', 'POST');
+      setCalendarLink(result.url);
+      setSyncMessage('Lien prêt. Touchez « Ouvrir Calendrier iOS » pour vous abonner à vos rendez-vous.');
+    } catch (error) { setSyncMessage(error instanceof Error ? error.message : 'Lien indisponible'); }
+  }
+  async function revokeCalendarLinks() {
+    if (!signedIn || !window.confirm('Supprimer tous les liens Calendrier créés pour ce compte ? Les abonnements existants ne pourront plus se mettre à jour.')) return;
+    try {
+      await apiRequest('/calendar/links', 'DELETE');
+      setCalendarLink('');
+      setSyncMessage('Liens Calendrier révoqués.');
+    } catch (error) { setSyncMessage(error instanceof Error ? error.message : 'Révocation impossible'); }
+  }
   const day = { ...emptyDay, ...data.jours[selected] };
   const updateDay = (change: Partial<Day>) => setData(old => ({ ...old, jours: { ...old.jours, [selected]: { ...emptyDay, ...old.jours[selected], ...change } } }));
   const updateProfile = (change: Partial<Profile>) => setData(old => ({ ...old, profile: { ...old.profile, ...change } }));
@@ -145,12 +316,25 @@ export default function App() {
     }
   };
   if (!ready) return <SafeAreaView style={s.root}><StatusBar style="dark" /><View style={s.loading}><Text style={s.brand}>Mon suivi allergies</Text><Text style={s.subhead}>Chargement du journal…</Text></View></SafeAreaView>;
+  if (Platform.OS === 'web' && apiUrl && !signedIn) return <SafeAreaView style={s.root}><StatusBar style="dark" /><ScrollView contentContainerStyle={s.content}>
+    <Text style={s.brand}>Mon suivi allergies</Text>
+    <View style={s.card}>
+      <Text style={s.title}>{registering ? 'Créer mon compte' : 'Connexion'}</Text>
+      <Text style={s.helper}>Votre journal sera synchronisé entre vos appareils via votre compte personnel.</Text>
+      <View style={s.field}><Text style={s.label}>Identifiant</Text><TextInput style={s.input} value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} autoComplete="username" /></View>
+      <View style={s.field}><Text style={s.label}>Mot de passe</Text><TextInput style={s.input} value={password} onChangeText={setPassword} secureTextEntry autoComplete={registering ? 'new-password' : 'current-password'} /></View>
+      {registering && <View style={s.field}><Text style={s.label}>Code d’inscription</Text><TextInput style={s.input} value={registrationCode} onChangeText={setRegistrationCode} secureTextEntry autoCapitalize="none" /></View>}
+      {!!syncMessage && <Text style={s.helper}>{syncMessage}</Text>}
+      <Pressable accessibilityRole="button" disabled={authBusy} onPress={() => { void authenticate(); }} style={[s.shareButton, authBusy && s.shareButtonDisabled]}><Text style={s.shareButtonText}>{authBusy ? 'Veuillez patienter…' : registering ? 'Créer le compte' : 'Se connecter'}</Text></Pressable>
+      {(registrationEnabled || registering) && <Pressable accessibilityRole="button" onPress={() => { setRegistering(!registering); setSyncMessage(''); }} style={{ marginTop: 16 }}><Text style={s.appointmentText}>{registering ? 'J’ai déjà un compte' : 'Créer un compte avec un code'}</Text></Pressable>}
+    </View>
+  </ScrollView></SafeAreaView>;
   return <SafeAreaView style={s.root}><StatusBar style="dark" />
     <View style={s.header}><Text style={s.brand}>Mon suivi allergies</Text><Text style={s.subhead}>Mon calendrier de traitement</Text></View>
     <View style={s.tabs}>{(['calendrier', 'journal', 'traitement'] as const).map(t => <Pressable key={t} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} onPress={() => setTab(t)} style={[s.tab, tab === t && s.activeTab]}><Text style={[s.tabText, tab === t && { color: blue }]}>{t === 'calendrier' ? 'Calendrier' : t === 'journal' ? 'Journal' : 'Traitement'}</Text></Pressable>)}</View>
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
       {tab === 'calendrier' && <>
-        {Platform.OS === 'web' && <View style={s.info}><Text style={s.infoTitle}>Données locales</Text><Text style={s.infoText}>Votre journal reste dans ce navigateur. Il ne se synchronise pas avec vos autres appareils. Exportez-le régulièrement pour en conserver une copie.</Text></View>}
+        {Platform.OS === 'web' && <View style={s.info}><Text style={s.infoTitle}>{apiUrl ? 'Journal synchronisé' : 'Données locales'}</Text><Text style={s.infoText}>{apiUrl ? 'Vos données sont enregistrées sur votre serveur personnel. Exportez régulièrement le journal pour garder une copie supplémentaire.' : 'Votre journal reste dans ce navigateur. Il ne se synchronise pas avec vos autres appareils. Exportez-le régulièrement pour en conserver une copie.'}</Text>{!!syncMessage && <Text style={s.infoText}>{syncMessage}</Text>}</View>}
         <View style={s.card}><View style={s.monthHeader}><Pressable accessibilityLabel="Mois précédent" onPress={() => changeMonth(-1)} style={s.arrow}><Text style={s.arrowText}>‹</Text></Pressable><Text style={s.monthTitle}>{months[month.getMonth()]} {month.getFullYear()}</Text><Pressable accessibilityLabel="Mois suivant" onPress={() => changeMonth(1)} style={s.arrow}><Text style={s.arrowText}>›</Text></Pressable></View>
           <View style={s.grid}>{['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((w, i) => <Text key={i} style={s.weekday}>{w}</Text>)}{cells.map((n, i) => { if (!n) return <View key={`empty-${i}`} style={s.cell} />; const key = keyOf(new Date(month.getFullYear(), month.getMonth(), n)); const d = data.jours[key]; return <Pressable key={key} accessibilityRole="button" accessibilityLabel={labelOf(key)} onPress={() => setSelected(key)} style={[s.cell, selected === key && s.cellSelected]}><Text style={[s.dayNum, selected === key && { color: '#FFF' }]}>{n}</Text><View style={s.dots}>{d?.prise && <View style={[s.dot, { backgroundColor: d.prise === 'faite' ? green : coral }]} />}{!!d?.symptomatique && <View style={[s.dot, { backgroundColor: '#D5A124' }]} />}{!!d?.symptomes?.length && <View style={[s.dot, { backgroundColor: blue }]} />}{!!(d?.rdvMedecin || d?.rdvHeure) && <View style={[s.dot, { backgroundColor: navy }]} />}</View></Pressable>; })}</View>
           <Text style={s.legend}>🟢 Prise   🔴 Oubli   🟡 Symptomatique   🔵 Symptômes   ⚫ RDV</Text>
@@ -166,13 +350,18 @@ export default function App() {
           <Field label="Heure" value={day.rdvHeure} change={rdvHeure => updateDay({ rdvHeure })} hint="Ex. 14:30" />
           <Field label="Médecin ou lieu" value={day.rdvMedecin} change={rdvMedecin => updateDay({ rdvMedecin })} hint={data.profile.medecin || 'Nom du médecin ou cabinet'} />
           {!!appointment().address && <Text style={s.helper}>Cabinet : {appointment().address}</Text>}
-          <Pressable accessibilityRole="button" disabled={!day.rdvHeure} onPress={addAppointmentToDeviceCalendar} style={[s.shareButton, !day.rdvHeure && s.shareButtonDisabled]}><Text style={s.shareButtonText}>{Platform.OS === 'web' ? 'Télécharger une invitation calendrier' : Platform.OS === 'ios' && !isRunningInExpoGo() ? 'Ajouter au calendrier iPhone' : 'Partager une invitation calendrier'}</Text></Pressable>
+          {Platform.OS === 'web' && apiUrl ? <>
+            <Pressable accessibilityRole="button" onPress={() => { if (calendarLink) window.location.href = calendarLink; else void prepareCalendarLink(); }} style={s.shareButton}><Text style={s.shareButtonText}>{calendarLink ? 'Ouvrir Calendrier iOS' : 'Préparer le lien Calendrier iOS'}</Text></Pressable>
+            <Text style={s.shareHint}>Le lien permet de s’abonner à tous vos rendez-vous. Calendrier les affiche en lecture seule et les actualise périodiquement.</Text>
+            <Pressable accessibilityRole="button" onPress={() => { void revokeCalendarLinks(); }}><Text style={s.appointmentText}>Révoquer les liens Calendrier</Text></Pressable>
+          </> : <Pressable accessibilityRole="button" disabled={!day.rdvHeure} onPress={addAppointmentToDeviceCalendar} style={[s.shareButton, !day.rdvHeure && s.shareButtonDisabled]}><Text style={s.shareButtonText}>{Platform.OS === 'web' ? 'Télécharger une invitation calendrier' : Platform.OS === 'ios' && !isRunningInExpoGo() ? 'Ajouter au calendrier iPhone' : 'Partager une invitation calendrier'}</Text></Pressable>}
           <Text style={s.shareHint}>Durée proposée : 30 minutes. Vérifiez la date, l’heure et le lieu avant d’enregistrer l’événement.</Text>
         </View>
       </>}
       {tab === 'journal' && <>
         <Text style={s.pageTitle}>Mon journal</Text>
         <Text style={s.helper}>Les journées renseignées, de la plus récente à la plus ancienne.</Text>
+        {recoverableDraft && <Pressable accessibilityRole="button" onPress={() => downloadWebFile(journalXlsx(recoverableDraft), 'copie-non-synchronisee.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')} style={s.shareButton}><Text style={s.shareButtonText}>Exporter la copie non synchronisée</Text></Pressable>}
         <Pressable accessibilityRole="button" disabled={!entries.length || exporting} onPress={shareJournal} style={[s.shareButton, (!entries.length || exporting) && s.shareButtonDisabled]}><Text style={s.shareButtonText}>{exporting ? 'Préparation du PDF…' : Platform.OS === 'web' ? 'Ouvrir le journal imprimable' : 'Partager le journal en PDF'}</Text></Pressable>
         <Pressable accessibilityRole="button" disabled={!entries.length || exporting} onPress={shareExcel} style={[s.shareButton, (!entries.length || exporting) && s.shareButtonDisabled]}><Text style={s.shareButtonText}>{exporting ? 'Préparation de l’export…' : Platform.OS === 'web' ? 'Télécharger le journal Excel' : 'Partager le journal en Excel'}</Text></Pressable>
         <Text style={s.shareHint}>{Platform.OS === 'web' ? 'Dans le nouvel onglet, utilisez Imprimer puis Enregistrer en PDF. Les exports contiennent des données de santé.' : 'Le PDF contient votre traitement, vos symptômes, vos notes et vos rendez-vous. Choisissez son destinataire dans la feuille de partage.'}</Text>
@@ -195,8 +384,19 @@ export default function App() {
           <Field label="Courriel" value={data.profile.email ?? ''} change={email => updateProfile({ email })} hint="Ex. cabinet@exemple.fr" />
           <Field label="Adresse du cabinet" value={data.profile.adresse ?? ''} change={adresse => updateProfile({ adresse })} hint="Adresse complète" multi />
         </View>
+        {Platform.OS === 'web' && apiUrl && <View style={s.card}>
+          <Text style={s.title}>Rappel de prise</Text>
+          <Text style={s.helper}>Si aucune prise n’est renseignée après l’heure habituelle, l’application peut vous envoyer une notification.</Text>
+          <Choice text={data.profile.rappelActif ? 'Rappel activé' : 'Activer le rappel'} active={!!data.profile.rappelActif} press={() => updateProfile({ rappelActif: !data.profile.rappelActif, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Paris' })} />
+          <Text style={s.label}>Délai après l’heure habituelle</Text>
+          <View style={s.row}>{[15, 30, 60, 120, 240, 480, 720, 1440].map(minutes => <Choice key={minutes} text={minutes < 60 ? `${minutes} min` : `${minutes / 60} h`} active={(data.profile.rappelMinutes || 60) === minutes} press={() => updateProfile({ rappelMinutes: minutes })} />)}</View>
+          <Text style={s.helper}>Heure de prise : {data.profile.heure || 'à renseigner ci-dessus au format HH:MM'}. Activez aussi les notifications sur chaque appareil concerné.</Text>
+          <Pressable accessibilityRole="button" onPress={() => { void togglePush(); }} style={s.shareButton}><Text style={s.shareButtonText}>{pushEnabled ? 'Désactiver les notifications sur cet appareil' : 'Activer les notifications sur cet appareil'}</Text></Pressable>
+          <Text style={s.shareHint}>Sur iPhone, ajoutez d’abord ce site à l’écran d’accueil, ouvrez-le depuis son icône puis autorisez les notifications.</Text>
+        </View>}
         <View style={s.info}><Text style={s.infoTitle}>À garder en tête</Text><Text style={s.infoText}>Respectez la prescription de votre médecin. En cas d’effet indésirable, de question ou d’interruption du traitement, contactez-le avant de modifier la prise.</Text></View>
-        <Text style={s.storage}>{Platform.OS === 'web' ? 'Données enregistrées dans ce navigateur uniquement. Exportez régulièrement votre journal pour en garder une copie.' : 'Données enregistrées uniquement sur cet appareil.'}</Text>
+        <Text style={s.storage}>{Platform.OS === 'web' ? apiUrl ? `Compte : ${username || 'connecté'} · ${syncMessage || 'Synchronisation activée'}` : 'Données enregistrées dans ce navigateur uniquement. Exportez régulièrement votre journal pour en garder une copie.' : 'Données enregistrées uniquement sur cet appareil.'}</Text>
+        {Platform.OS === 'web' && apiUrl && <Pressable accessibilityRole="button" onPress={() => { void apiRequest('/auth/logout', 'POST').catch(() => {}); setSignedIn(false); setData(initial); setSyncMessage(''); setCalendarLink(''); }}><Text style={s.appointmentText}>Se déconnecter</Text></Pressable>}
       </>}
     </ScrollView></KeyboardAvoidingView>
   </SafeAreaView>;
