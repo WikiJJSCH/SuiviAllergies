@@ -1,7 +1,7 @@
 import { ScrollViewStyleReset, useServerDocumentContext } from 'expo-router/html';
 import type { PropsWithChildren } from 'react';
 
-const basePath = process.env.GITHUB_PAGES_BASE_PATH || '';
+const basePath = process.env.WEB_BASE_PATH || process.env.GITHUB_PAGES_BASE_PATH || '';
 
 export default function Html({ children }: PropsWithChildren) {
   const { headNodes, bodyNodes, htmlAttributes, bodyAttributes } = useServerDocumentContext();

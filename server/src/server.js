@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const path = require('node:path');
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const mysql = require('mysql2/promise');
@@ -13,6 +14,8 @@ const required = name => {
 };
 const publicUrl = required('PUBLIC_API_URL').replace(/\/$/, '');
 if (!publicUrl.startsWith('https://') && !publicUrl.startsWith('http://localhost')) throw new Error('PUBLIC_API_URL doit utiliser HTTPS');
+const cookiePath = new URL(publicUrl).pathname || '/';
+const secureCookie = publicUrl.startsWith('https://');
 const allowedOrigin = required('ALLOWED_ORIGIN');
 const registrationCode = required('REGISTRATION_CODE');
 const vapidPublicKey = required('VAPID_PUBLIC_KEY');
@@ -29,6 +32,7 @@ app.set('trust proxy', 'loopback');
 app.use(express.json({ limit: '1mb' }));
 app.use((req, res, next) => {
   res.set('Cache-Control', 'no-store');
+  if (['POST', 'PUT', 'DELETE'].includes(req.method) && req.headers.origin && req.headers.origin !== allowedOrigin) return res.sendStatus(403);
   if (req.headers.origin === allowedOrigin) {
     res.set('Access-Control-Allow-Origin', allowedOrigin);
     res.set('Vary', 'Origin');
@@ -56,13 +60,14 @@ function validData(data) {
 }
 
 async function auth(req, res, next) {
-  const bearer = /^Bearer ([A-Za-z0-9_-]+)$/.exec(req.get('Authorization') || '');
-  if (!bearer) return res.status(401).json({ error: 'Connexion nécessaire' });
+  const cookie = /(?:^|;\s*)sa_session=([A-Za-z0-9_-]+)/.exec(req.get('Cookie') || '');
+  if (!cookie) return res.status(401).json({ error: 'Connexion nécessaire' });
   try {
-    const [rows] = await pool.execute('SELECT u.id, u.username FROM sa_sessions s JOIN sa_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>UTC_TIMESTAMP()', [hash(bearer[1])]);
+    const tokenHash = hash(cookie[1]);
+    const [rows] = await pool.execute('SELECT u.id, u.username FROM sa_sessions s JOIN sa_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>UTC_TIMESTAMP()', [tokenHash]);
     if (!rows.length) return res.status(401).json({ error: 'Session expirée' });
     req.user = rows[0];
-    req.tokenHash = hash(bearer[1]);
+    req.tokenHash = tokenHash;
     next();
   } catch (error) { next(error); }
 }
@@ -124,10 +129,10 @@ function rateLimit(req, res, next) {
   attempts.set(key, recent);
   next();
 }
-const issueSession = async userId => {
+const issueSession = async (res, userId) => {
   const value = token();
   await pool.execute('INSERT INTO sa_sessions (token_hash,user_id,expires_at) VALUES (?,?,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 DAY))', [hash(value), userId]);
-  return value;
+  res.cookie('sa_session', value, { httpOnly: true, secure: secureCookie, sameSite: 'strict', path: cookiePath, maxAge: 30 * 24 * 60 * 60_000 });
 };
 app.post('/auth/register', rateLimit, safe(async (req, res) => {
   const { username, password, code } = req.body || {};
@@ -136,7 +141,8 @@ app.post('/auth/register', rateLimit, safe(async (req, res) => {
   if (typeof username !== 'string' || !/^[\w.@-]{3,80}$/.test(username) || typeof password !== 'string' || password.length < 12 || password.length > 200) return res.status(400).json({ error: 'Identifiant ou mot de passe invalide (12 caractères minimum)' });
   try {
     const [result] = await pool.execute('INSERT INTO sa_users (username,password_hash,data_json) VALUES (?,?,?)', [username.toLowerCase(), await bcrypt.hash(password, 12), JSON.stringify(emptyData())]);
-    res.status(201).json({ token: await issueSession(result.insertId), username: username.toLowerCase() });
+    await issueSession(res, result.insertId);
+    res.status(201).json({ username: username.toLowerCase() });
   } catch (error) {
     if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Cet identifiant existe déjà' });
     throw error;
@@ -147,10 +153,12 @@ app.post('/auth/login', rateLimit, safe(async (req, res) => {
   if (typeof username !== 'string' || typeof password !== 'string') return res.status(400).json({ error: 'Identifiants invalides' });
   const [rows] = await pool.execute('SELECT id, username, password_hash FROM sa_users WHERE username=?', [username.toLowerCase()]);
   if (!rows.length || !await bcrypt.compare(password, rows[0].password_hash)) return res.status(401).json({ error: 'Identifiants invalides' });
-  res.json({ token: await issueSession(rows[0].id), username: rows[0].username });
+  await issueSession(res, rows[0].id);
+  res.json({ username: rows[0].username });
 }));
 app.post('/auth/logout', auth, safe(async (req, res) => {
   await pool.execute('DELETE FROM sa_sessions WHERE token_hash=?', [req.tokenHash]);
+  res.clearCookie('sa_session', { path: cookiePath, httpOnly: true, secure: secureCookie, sameSite: 'strict' });
   res.sendStatus(204);
 }));
 app.get('/data', auth, safe(async (req, res) => {
@@ -196,6 +204,7 @@ app.get('/calendar/:token.ics', safe(async (req, res) => {
   if (!rows.length) return res.sendStatus(404);
   res.type('text/calendar; charset=utf-8').set('Content-Disposition', 'inline; filename="rendez-vous.ics"').send(appointmentFeed(parseData(rows[0])));
 }));
+app.use(express.static(path.resolve(__dirname, '../../dist'), { index: 'index.html' }));
 
 let reminderRunning = false;
 async function sendReminders() {

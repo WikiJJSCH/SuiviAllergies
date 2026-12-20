@@ -1,6 +1,6 @@
 # API Suivi Allergies
 
-Serveur Node.js pour la synchronisation MariaDB, les abonnements Calendrier et les notifications Web Push. À déployer sur le serveur personnel derrière Caddy. Node.js 22 ou plus récent et MariaDB sont requis.
+Serveur Node.js qui sert l'interface web et l'API de synchronisation MariaDB, les abonnements Calendrier et les notifications Web Push. À déployer derrière Caddy. Node.js 22 ou plus récent et MariaDB sont requis.
 
 ## Préparation
 
@@ -15,6 +15,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, INDEX, REFERENCES ON suivi_allergi
 Si Node.js se connecte par TCP sur `127.0.0.1`, adapter l'hôte du compte MariaDB à `127.0.0.1` selon la configuration du serveur.
 
 ```bash
+cd mobile
+npm ci
+WEB_BASE_PATH=/suiviallergies EXPO_PUBLIC_API_URL=https://jjsch.ddns.net/suiviallergies-api npm run build:web
 cd server
 npm ci
 cp .env.example .env
@@ -34,9 +37,15 @@ handle /suiviallergies-api {
 handle_path /suiviallergies-api/* {
     reverse_proxy 127.0.0.1:4100
 }
+handle /suiviallergies {
+    redir /suiviallergies/ 301
+}
+handle_path /suiviallergies/* {
+    reverse_proxy 127.0.0.1:4100
+}
 ```
 
-`handle_path` retire le préfixe avant de transmettre les requêtes. Le serveur Node.js écoute uniquement sur `127.0.0.1`. Caddy fournit HTTPS.
+`handle_path` retire les préfixes avant de transmettre les requêtes. Le serveur Node.js écoute uniquement sur `127.0.0.1`. Caddy fournit HTTPS. L'interface et l'API ont ainsi la même origine.
 
 ## Lancement
 
@@ -44,12 +53,13 @@ handle_path /suiviallergies-api/* {
 npm start
 ```
 
-Configurer le gestionnaire de services du serveur pour relancer le processus après un redémarrage. Le même processus vérifie les rappels chaque minute ; il ne faut en exécuter qu'un seul exemplaire. Vérifier `https://jjsch.ddns.net/suiviallergies-api/health` avant de publier l'interface avec compte.
+Configurer le gestionnaire de services du serveur pour relancer le processus après un redémarrage. Le même processus vérifie les rappels chaque minute ; il ne faut en exécuter qu'un seul exemplaire. Vérifier que `https://jjsch.ddns.net/suiviallergies-api/health` renvoie `{"ok":true}` et que `https://jjsch.ddns.net/suiviallergies/` affiche l'application.
 
 ## Fonctionnement
 
-- Un code d'inscription défini dans `.env` limite la création de comptes. Les mots de passe sont hachés avec bcrypt ; les sessions sont des jetons aléatoires de 30 jours dont seul le hachage est conservé en base.
+- Un code d'inscription défini dans `.env` limite la création de comptes. Les mots de passe sont hachés avec bcrypt ; les sessions sont des jetons aléatoires de 30 jours dont seul le hachage est conservé en base. Le navigateur conserve la session dans un cookie `HttpOnly`, `Secure` et `SameSite=Strict`, limité au chemin de l'API.
 - Chaque utilisateur possède son journal, ses abonnements Web Push et ses liens de calendrier. Les requêtes d'écriture du journal vérifient sa version pour détecter les modifications concurrentes.
 - Un rappel part si la prise n'a pas été renseignée à l'heure prescrite plus le délai configuré. Le serveur n'envoie qu'un rappel par journée et ne rattrape pas les rappels vieux de plus de deux heures.
 - Les liens `webcal:` sont des accès privés par jeton à un calendrier en lecture seule. La possession du lien donne accès aux rendez-vous ; communiquer ce lien seulement aux appareils voulus.
-- Prévoir des sauvegardes MariaDB régulières, ainsi qu'une procédure de restauration. GitHub Pages ne contient aucune donnée de santé.
+- Prévoir des sauvegardes MariaDB régulières, ainsi qu'une procédure de restauration. GitHub ne contient aucune donnée de santé.
+- Avant d'ouvrir l'application à plusieurs personnes, vérifier les obligations françaises d'hébergement des données de santé et la sécurité du serveur personnel.

@@ -1,13 +1,13 @@
 export const apiUrl = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '') || '';
 
-export async function apiRequest<T>(path: string, method = 'GET', token?: string, body?: unknown): Promise<T> {
+export async function apiRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   if (!apiUrl) throw new Error('Serveur non configuré');
   const response = await fetch(`${apiUrl}${path}`, {
     method,
     headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     },
+    credentials: 'same-origin',
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!response.ok) {
