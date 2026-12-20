@@ -5,6 +5,8 @@ node_modules/
 
 # Expo
 .expo/
+.expo-export/
+.expo-web-check/
 dist/
 web-build/
 expo-env.d.ts

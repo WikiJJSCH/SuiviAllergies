@@ -1,13 +1,15 @@
 {
   "expo": {
-    "name": "mobile",
-    "slug": "mobile",
+    "name": "Mon suivi allergies",
+    "slug": "mon-suivi-allergies",
     "version": "1.0.0",
+    "scheme": "suiviallergies",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "fr.suiviallergies.mobile"
     },
     "android": {
       "adaptiveIcon": {
@@ -19,7 +21,20 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
-    }
+      "favicon": "./assets/favicon.png",
+      "output": "static"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      "expo-sharing",
+      [
+        "expo-calendar",
+        {
+          "writeOnlyAccess": true,
+          "writeOnlyCalendarPermission": "Autoriser Mon suivi allergies à ajouter vos rendez-vous médicaux au calendrier."
+        }
+      ]
+    ]
   }
 }
