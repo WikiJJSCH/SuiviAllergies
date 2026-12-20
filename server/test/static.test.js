@@ -28,6 +28,11 @@ test('le serveur fournit le site web, son manifeste et son service worker', asyn
       assert.equal(response.status, 200, file);
       assert.match(await response.text(), new RegExp(expected));
     }
+    const config = await fetch(`http://127.0.0.1:${port}/config`);
+    assert.equal(config.status, 200);
+    assert.equal((await config.json()).vapidPublicKey, keys.publicKey);
+    const rejected = await fetch(`http://127.0.0.1:${port}/auth/register`, { method: 'POST', headers: { Origin: 'https://other.example', 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(rejected.status, 403);
   } finally {
     await new Promise(resolve => listener.close(resolve));
   }
