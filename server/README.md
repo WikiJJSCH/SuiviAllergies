@@ -24,7 +24,7 @@ cp .env.example .env
 npx web-push generate-vapid-keys
 ```
 
-Renseigner `server/.env` : accès MariaDB, URL publique, origine GitHub Pages, code d'inscription long et aléatoire, clés VAPID et adresse de contact `mailto:`. Ne jamais placer ces valeurs dans le dépôt. Le serveur crée ses tables `sa_*` au démarrage.
+Renseigner `server/.env` : accès MariaDB, URL publique, origine du site, clés VAPID et adresse de contact `mailto:`. Les inscriptions sont fermées par défaut (`REGISTRATION_CODE=disabled`). Pour créer un compte pendant une phase autorisée, définir temporairement un code long et aléatoire, s'inscrire, puis remettre `disabled`. Ne jamais placer ces valeurs dans le dépôt. Le serveur crée ses tables `sa_*` au démarrage.
 
 ## Caddy
 

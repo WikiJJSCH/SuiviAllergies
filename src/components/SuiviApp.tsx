@@ -47,6 +47,7 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [syncMessage, setSyncMessage] = useState('');
   const [vapidPublicKey, setVapidPublicKey] = useState('');
+  const [registrationEnabled, setRegistrationEnabled] = useState(false);
   const [pushEnabled, setPushEnabled] = useState(false);
   const [calendarLink, setCalendarLink] = useState('');
   const [recoverableDraft, setRecoverableDraft] = useState<Data | null>(null);
@@ -83,7 +84,7 @@ export default function App() {
   const setTab = (next: 'calendrier' | 'journal' | 'traitement') => router.setParams({ tab: next });
   useEffect(() => {
     if (Platform.OS === 'web' && apiUrl) {
-      apiRequest<{ vapidPublicKey: string }>('/config').then(result => setVapidPublicKey(result.vapidPublicKey)).catch(() => setSyncMessage('Serveur inaccessible.'));
+      apiRequest<{ vapidPublicKey: string; registrationEnabled: boolean }>('/config').then(result => { setVapidPublicKey(result.vapidPublicKey); setRegistrationEnabled(result.registrationEnabled); }).catch(() => setSyncMessage('Serveur inaccessible.'));
       void loadCloud();
       return;
     }
@@ -325,7 +326,7 @@ export default function App() {
       {registering && <View style={s.field}><Text style={s.label}>Code d’inscription</Text><TextInput style={s.input} value={registrationCode} onChangeText={setRegistrationCode} secureTextEntry autoCapitalize="none" /></View>}
       {!!syncMessage && <Text style={s.helper}>{syncMessage}</Text>}
       <Pressable accessibilityRole="button" disabled={authBusy} onPress={() => { void authenticate(); }} style={[s.shareButton, authBusy && s.shareButtonDisabled]}><Text style={s.shareButtonText}>{authBusy ? 'Veuillez patienter…' : registering ? 'Créer le compte' : 'Se connecter'}</Text></Pressable>
-      <Pressable accessibilityRole="button" onPress={() => { setRegistering(!registering); setSyncMessage(''); }} style={{ marginTop: 16 }}><Text style={s.appointmentText}>{registering ? 'J’ai déjà un compte' : 'Créer un compte avec un code'}</Text></Pressable>
+      {(registrationEnabled || registering) && <Pressable accessibilityRole="button" onPress={() => { setRegistering(!registering); setSyncMessage(''); }} style={{ marginTop: 16 }}><Text style={s.appointmentText}>{registering ? 'J’ai déjà un compte' : 'Créer un compte avec un code'}</Text></Pressable>}
     </View>
   </ScrollView></SafeAreaView>;
   return <SafeAreaView style={s.root}><StatusBar style="dark" />
