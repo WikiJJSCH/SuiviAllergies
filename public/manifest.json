@@ -1,0 +1,13 @@
+{
+  "name": "Mon suivi allergies",
+  "short_name": "Suivi allergies",
+  "description": "Calendrier et journal de suivi des traitements",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FFF8F4",
+  "theme_color": "#19304D",
+  "icons": [
+    { "src": "icon.png", "sizes": "1024x1024", "type": "image/png" }
+  ]
+}
