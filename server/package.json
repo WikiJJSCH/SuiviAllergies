@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "setup": "node src/setup.js",
+    "registration:open": "node src/registration.js open",
+    "registration:close": "node src/registration.js close",
     "start": "node --env-file=.env src/server.js",
     "dev": "node --watch --env-file=.env src/server.js",
     "test": "node --test"

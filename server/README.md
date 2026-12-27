@@ -15,7 +15,7 @@ npm ci
 npm run setup
 ```
 
-La commande `setup` crée `server/.env` avec les clés Web Push et les adresses du serveur, sans afficher les clés privées. Les inscriptions sont fermées par défaut (`REGISTRATION_CODE=disabled`). Pour créer un compte pendant une phase autorisée, définir temporairement un code long et aléatoire, s'inscrire, puis remettre `disabled`. Ne jamais placer `.env` ou `data` dans le dépôt.
+La commande `setup` crée `server/.env` avec les clés Web Push et les adresses du serveur, sans afficher les clés privées. Les inscriptions sont fermées par défaut (`REGISTRATION_CODE=disabled`). Pour créer le compte personnel, utiliser `npm run registration:open`, redémarrer le service et lire le code temporaire dans `server/registration-code.txt` depuis le serveur. Après inscription, utiliser `npm run registration:close` et redémarrer le service. Ne jamais placer `.env`, `registration-code.txt` ou `data` dans le dépôt.
 
 ## Caddy
 
