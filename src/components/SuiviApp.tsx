@@ -268,30 +268,6 @@ export default function App() {
       setExporting(false);
     }
   };
-  const exportTransfer = () => {
-    if (Platform.OS !== 'web') return;
-    downloadWebFile(JSON.stringify({ format: 'suivi-allergies-transfer-v1', exportedAt: new Date().toISOString(), data }, null, 2), `suivi-allergies-transfert-${keyOf(new Date())}.json`, 'application/json');
-  };
-  const importTransfer = () => {
-    if (Platform.OS !== 'web') return;
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.json,application/json';
-    input.onchange = async () => {
-      try {
-        const file = input.files?.[0];
-        if (!file || file.size > 900_000) throw new Error('Fichier absent ou trop volumineux.');
-        const payload = JSON.parse(await file.text());
-        const incoming = payload?.data as Data;
-        if (payload?.format !== 'suivi-allergies-transfer-v1' || !incoming?.profile || !incoming?.jours || typeof incoming.jours !== 'object' || Array.isArray(incoming.jours)) throw new Error('Format de transfert invalide.');
-        if (!Object.entries(incoming.jours).every(([date, value]) => /^\d{4}-\d{2}-\d{2}$/.test(date) && value && typeof value === 'object' && Array.isArray(value.symptomes))) throw new Error('Jours du journal invalides.');
-        if (!window.confirm('Importer ce journal ? Les données actuelles de ce compte seront remplacées.')) return;
-        setData({ profile: { ...initial.profile, ...incoming.profile }, jours: incoming.jours });
-        setSyncMessage('Import en cours de synchronisation…');
-      } catch (error) { setSyncMessage(error instanceof Error ? error.message : 'Import impossible.'); }
-    };
-    input.click();
-  };
   const appointment = () => {
     const usesSavedDoctor = !day.rdvMedecin || day.rdvMedecin.trim().toLocaleLowerCase() === data.profile.medecin.trim().toLocaleLowerCase();
     return { date: selected, time: day.rdvHeure, doctor: day.rdvMedecin || data.profile.medecin, address: usesSavedDoctor ? data.profile.adresse : undefined, phone: usesSavedDoctor ? data.profile.telephone : undefined, email: usesSavedDoctor ? data.profile.email : undefined };
@@ -388,10 +364,7 @@ export default function App() {
         {recoverableDraft && <Pressable accessibilityRole="button" onPress={() => downloadWebFile(journalXlsx(recoverableDraft), 'copie-non-synchronisee.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')} style={s.shareButton}><Text style={s.shareButtonText}>Exporter la copie non synchronisée</Text></Pressable>}
         <Pressable accessibilityRole="button" disabled={!entries.length || exporting} onPress={shareJournal} style={[s.shareButton, (!entries.length || exporting) && s.shareButtonDisabled]}><Text style={s.shareButtonText}>{exporting ? 'Préparation du PDF…' : Platform.OS === 'web' ? 'Ouvrir le journal imprimable' : 'Partager le journal en PDF'}</Text></Pressable>
         <Pressable accessibilityRole="button" disabled={!entries.length || exporting} onPress={shareExcel} style={[s.shareButton, (!entries.length || exporting) && s.shareButtonDisabled]}><Text style={s.shareButtonText}>{exporting ? 'Préparation de l’export…' : Platform.OS === 'web' ? 'Télécharger le journal Excel' : 'Partager le journal en Excel'}</Text></Pressable>
-        {Platform.OS === 'web' && <Pressable accessibilityRole="button" onPress={exportTransfer} style={s.shareButton}><Text style={s.shareButtonText}>Exporter mes données pour transfert</Text></Pressable>}
-        {Platform.OS === 'web' && !!apiUrl && <Pressable accessibilityRole="button" onPress={importTransfer} style={s.shareButton}><Text style={s.shareButtonText}>Importer un fichier de transfert</Text></Pressable>}
         {Platform.OS === 'web' && !!syncMessage && <Text style={s.helper}>{syncMessage}</Text>}
-        {Platform.OS === 'web' && <Text style={s.shareHint}>Utilisez ce fichier JSON pour transférer le journal vers la nouvelle application. Il contient des données de santé.</Text>}
         <Text style={s.shareHint}>{Platform.OS === 'web' ? 'Dans le nouvel onglet, utilisez Imprimer puis Enregistrer en PDF. Les exports contiennent des données de santé.' : 'Le PDF contient votre traitement, vos symptômes, vos notes et vos rendez-vous. Choisissez son destinataire dans la feuille de partage.'}</Text>
         {entries.length === 0 ? <View style={s.card}><Text style={s.helper}>Aucune journée renseignée pour le moment.</Text></View> : entries.map(([key, d]) => <Pressable key={key} style={s.card} onPress={() => openDay(key)}><Text style={s.title}>{labelOf(key)}  ›</Text><Text style={s.line}>{d.prise === 'faite' ? '✓ Prise effectuée' : d.prise === 'oubliée' ? '○ Prise oubliée' : 'Prise non renseignée'}</Text>{!!d.symptomatique && <Text style={s.line}>Traitement symptomatique pris</Text>}{!!d.symptomes?.length && <Text style={s.line}>Symptômes : {d.symptomes.join(', ')}</Text>}{!!(d.rdvMedecin || d.rdvHeure) && <Text style={s.line}>RDV : {d.rdvMedecin || data.profile.medecin || 'Médecin à préciser'}{d.rdvHeure ? ` à ${d.rdvHeure}` : ''}</Text>}{!!d.note && <Text style={s.helper}>{d.note}</Text>}</Pressable>)}
       </>}

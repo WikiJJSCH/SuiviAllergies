@@ -23,12 +23,6 @@ npm run build:web
 
 La configuration ajuste les chemins des ressources pour le sous-répertoire public. Le dossier `dist` et le dossier `server` doivent être présents ensemble sur le serveur.
 
-## Transfert depuis GitHub Pages
-
-Ouvrir l'ancien site dans le navigateur qui contient le journal, puis utiliser **Journal → Exporter mes données pour transfert**. Conserver le fichier JSON téléchargé. Après la création du compte sur le nouveau site, utiliser **Journal → Importer un fichier de transfert**, choisir ce fichier, puis attendre le message **Journal synchronisé**. Vérifier ensuite quelques journées et les coordonnées du médecin. L'import remplace le journal actuel du compte ; le fichier JSON contient des données de santé et doit rester privé.
-
-Les deux sites n'ont pas la même adresse : le nouveau site ne peut pas lire automatiquement les données enregistrées par l'ancien dans le navigateur. Garder l'ancien site disponible jusqu'à la fin du transfert.
-
 ## API SQLite
 
 Voir [server/README.md](server/README.md) pour l'installation de l'API Node.js derrière Caddy, la base SQLite, les clés Web Push et le démarrage du service. Le fichier SQLite et les clés privées restent exclusivement sur le serveur et sont exclus de Git.
