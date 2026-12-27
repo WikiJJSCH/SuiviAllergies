@@ -2,8 +2,8 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const express = require('express');
 const bcrypt = require('bcryptjs');
-const mysql = require('mysql2/promise');
 const webPush = require('web-push');
+const pool = require('./db');
 const { appointmentFeed } = require('./calendar');
 const { reminderDate } = require('./reminders');
 
@@ -21,11 +21,6 @@ const registrationCode = required('REGISTRATION_CODE');
 const vapidPublicKey = required('VAPID_PUBLIC_KEY');
 webPush.setVapidDetails(required('VAPID_SUBJECT'), vapidPublicKey, required('VAPID_PRIVATE_KEY'));
 
-const pool = mysql.createPool({
-  host: required('DB_HOST'), port: Number(process.env.DB_PORT || 3306),
-  user: required('DB_USER'), password: required('DB_PASSWORD'), database: required('DB_NAME'),
-  waitForConnections: true, connectionLimit: 5, charset: 'utf8mb4',
-});
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 'loopback');
@@ -64,7 +59,7 @@ async function auth(req, res, next) {
   if (!cookie) return res.status(401).json({ error: 'Connexion nécessaire' });
   try {
     const tokenHash = hash(cookie[1]);
-    const [rows] = await pool.execute('SELECT u.id, u.username FROM sa_sessions s JOIN sa_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>UTC_TIMESTAMP()', [tokenHash]);
+    const [rows] = await pool.execute("SELECT u.id, u.username FROM sa_sessions s JOIN sa_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now')", [tokenHash]);
     if (!rows.length) return res.status(401).json({ error: 'Session expirée' });
     req.user = rows[0];
     req.tokenHash = tokenHash;
@@ -74,43 +69,43 @@ async function auth(req, res, next) {
 
 async function initSchema() {
   await pool.query(`CREATE TABLE IF NOT EXISTS sa_users (
-    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    username VARCHAR(80) NOT NULL UNIQUE,
-    password_hash VARCHAR(255) NOT NULL,
-    data_json LONGTEXT NOT NULL,
-    version BIGINT UNSIGNED NOT NULL DEFAULT 0,
-    reminder_enabled TINYINT(1) NOT NULL DEFAULT 0,
-    reminder_hour CHAR(5) NOT NULL DEFAULT '08:00',
-    reminder_minutes SMALLINT UNSIGNED NOT NULL DEFAULT 60,
-    timezone VARCHAR(80) NOT NULL DEFAULT 'Europe/Paris'
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 0,
+    reminder_enabled INTEGER NOT NULL DEFAULT 0,
+    reminder_hour TEXT NOT NULL DEFAULT '08:00',
+    reminder_minutes INTEGER NOT NULL DEFAULT 60,
+    timezone TEXT NOT NULL DEFAULT 'Europe/Paris'
+  )`);
   await pool.query(`CREATE TABLE IF NOT EXISTS sa_sessions (
-    token_hash CHAR(64) PRIMARY KEY,
-    user_id BIGINT UNSIGNED NOT NULL,
-    expires_at DATETIME NOT NULL,
-    INDEX (user_id),
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    expires_at TEXT NOT NULL,
     FOREIGN KEY (user_id) REFERENCES sa_users(id) ON DELETE CASCADE
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  )`);
   await pool.query(`CREATE TABLE IF NOT EXISTS sa_push_subscriptions (
-    endpoint_hash CHAR(64) PRIMARY KEY,
-    user_id BIGINT UNSIGNED NOT NULL,
+    endpoint_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
     subscription_json TEXT NOT NULL,
-    INDEX (user_id),
     FOREIGN KEY (user_id) REFERENCES sa_users(id) ON DELETE CASCADE
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  )`);
   await pool.query(`CREATE TABLE IF NOT EXISTS sa_calendar_feeds (
-    token_hash CHAR(64) PRIMARY KEY,
-    user_id BIGINT UNSIGNED NOT NULL,
-    INDEX (user_id),
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
     FOREIGN KEY (user_id) REFERENCES sa_users(id) ON DELETE CASCADE
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  )`);
   await pool.query(`CREATE TABLE IF NOT EXISTS sa_reminder_deliveries (
-    user_id BIGINT UNSIGNED NOT NULL,
-    treatment_date DATE NOT NULL,
-    sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    user_id INTEGER NOT NULL,
+    treatment_date TEXT NOT NULL,
+    sent_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, treatment_date),
     FOREIGN KEY (user_id) REFERENCES sa_users(id) ON DELETE CASCADE
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS sa_sessions_user_id ON sa_sessions(user_id)');
+  await pool.query('CREATE INDEX IF NOT EXISTS sa_push_user_id ON sa_push_subscriptions(user_id)');
+  await pool.query('CREATE INDEX IF NOT EXISTS sa_calendar_user_id ON sa_calendar_feeds(user_id)');
 }
 
 app.get('/health', safe(async (_req, res) => {
@@ -131,7 +126,7 @@ function rateLimit(req, res, next) {
 }
 const issueSession = async (res, userId) => {
   const value = token();
-  await pool.execute('INSERT INTO sa_sessions (token_hash,user_id,expires_at) VALUES (?,?,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 DAY))', [hash(value), userId]);
+  await pool.execute("INSERT INTO sa_sessions (token_hash,user_id,expires_at) VALUES (?,?,datetime('now','+30 days'))", [hash(value), userId]);
   res.cookie('sa_session', value, { httpOnly: true, secure: secureCookie, sameSite: 'strict', path: cookiePath, maxAge: 30 * 24 * 60 * 60_000 });
 };
 app.post('/auth/register', rateLimit, safe(async (req, res) => {
@@ -144,7 +139,7 @@ app.post('/auth/register', rateLimit, safe(async (req, res) => {
     await issueSession(res, result.insertId);
     res.status(201).json({ username: username.toLowerCase() });
   } catch (error) {
-    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Cet identifiant existe déjà' });
+    if (error.code?.startsWith('SQLITE_CONSTRAINT')) return res.status(409).json({ error: 'Cet identifiant existe déjà' });
     throw error;
   }
 }));
@@ -181,7 +176,7 @@ app.post('/push/subscription', auth, safe(async (req, res) => {
   let endpointHost;
   try { endpointHost = new URL(sub.endpoint).hostname; } catch { return res.status(400).json({ error: 'Abonnement invalide' }); }
   if (!endpointHost.endsWith('.push.apple.com') && endpointHost !== 'fcm.googleapis.com' && endpointHost !== 'updates.push.services.mozilla.com') return res.status(400).json({ error: 'Service de notifications non pris en charge' });
-  await pool.execute('REPLACE INTO sa_push_subscriptions (endpoint_hash,user_id,subscription_json) VALUES (?,?,?)', [hash(sub.endpoint), req.user.id, JSON.stringify(sub)]);
+  await pool.execute('INSERT INTO sa_push_subscriptions (endpoint_hash,user_id,subscription_json) VALUES (?,?,?) ON CONFLICT(endpoint_hash) DO UPDATE SET user_id=excluded.user_id,subscription_json=excluded.subscription_json', [hash(sub.endpoint), req.user.id, JSON.stringify(sub)]);
   res.sendStatus(204);
 }));
 app.delete('/push/subscription', auth, safe(async (req, res) => {
@@ -220,7 +215,7 @@ async function sendReminders() {
       if (data.jours?.[date]?.prise) continue;
       const [subs] = await pool.execute('SELECT endpoint_hash,subscription_json FROM sa_push_subscriptions WHERE user_id=?', [user.id]);
       if (!subs.length) continue;
-      const [inserted] = await pool.execute('INSERT IGNORE INTO sa_reminder_deliveries (user_id,treatment_date) VALUES (?,?)', [user.id, date]);
+      const [inserted] = await pool.execute('INSERT OR IGNORE INTO sa_reminder_deliveries (user_id,treatment_date) VALUES (?,?)', [user.id, date]);
       if (!inserted.affectedRows) continue;
       let delivered = false;
       for (const sub of subs) {
@@ -249,8 +244,8 @@ async function start() {
   app.listen(port, '127.0.0.1', () => console.log(`API Suivi Allergies sur 127.0.0.1:${port}`));
   void sendReminders();
   setInterval(() => { void sendReminders(); }, 60_000).unref();
-  setInterval(() => { void pool.query('DELETE FROM sa_sessions WHERE expires_at<UTC_TIMESTAMP()').catch(console.error); }, 3_600_000).unref();
+  setInterval(() => { void pool.query("DELETE FROM sa_sessions WHERE expires_at<datetime('now')").catch(console.error); }, 3_600_000).unref();
 }
 
 if (require.main === module) start().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = { app, start, validData };
+module.exports = { app, start, initSchema, validData };

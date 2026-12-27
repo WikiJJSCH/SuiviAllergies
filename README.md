@@ -11,7 +11,7 @@ npm run web
 
 ## Publication sur le serveur personnel
 
-L'interface web sera servie à `https://jjsch.ddns.net/suiviallergies/` et l'API à `https://jjsch.ddns.net/suiviallergies-api/`. Les deux chemins passent par Caddy vers le même processus Node.js. MariaDB reste accessible seulement depuis le serveur.
+L'interface web sera servie à `https://jjsch.ddns.net/suiviallergies/` et l'API à `https://jjsch.ddns.net/suiviallergies-api/`. Les deux chemins passent par Caddy vers le même processus Node.js. La base SQLite est un fichier privé sur le serveur.
 
 Pour vérifier l'export localement :
 
@@ -23,9 +23,9 @@ npm run build:web
 
 La configuration ajuste les chemins des ressources pour le sous-répertoire public. Le dossier `dist` et le dossier `server` doivent être présents ensemble sur le serveur.
 
-## API MariaDB
+## API SQLite
 
-Voir [server/README.md](server/README.md) pour l'installation de l'API Node.js derrière Caddy, la création de la base MariaDB, les clés Web Push et le démarrage du service. Les identifiants MariaDB et les clés privées restent exclusivement sur le serveur dans `server/.env`.
+Voir [server/README.md](server/README.md) pour l'installation de l'API Node.js derrière Caddy, la base SQLite, les clés Web Push et le démarrage du service. Le fichier SQLite et les clés privées restent exclusivement sur le serveur et sont exclus de Git.
 
 Au premier accès avec un compte, si le compte est vide, le journal présent dans le navigateur est importé automatiquement. Un compte déjà renseigné conserve ses données serveur. L'application utilise une version de journal pour signaler un conflit si deux appareils modifient simultanément les mêmes données.
 
@@ -35,7 +35,7 @@ Le bouton de calendrier prépare un lien `webcal:` pour abonner Calendrier iOS �
 
 ## Données et limites
 
-Dans la version avec compte, les données sont stockées dans MariaDB sur le serveur personnel et synchronisées entre les appareils connectés. Elles ne sont pas sauvegardées sur GitHub. Exportez régulièrement le journal en Excel ou PDF pour conserver une copie indépendante. Les fichiers exportés contiennent des données de santé.
+Dans la version avec compte, les données sont stockées dans SQLite sur le serveur personnel et synchronisées entre les appareils connectés. Elles ne sont pas sauvegardées sur GitHub. Exportez régulièrement le journal en Excel ou PDF pour conserver une copie indépendante. Les fichiers exportés contiennent des données de santé.
 
 L'usage par plusieurs personnes implique un examen du cadre de l'hébergement de données de santé et des protections opérationnelles du serveur avant ouverture des inscriptions.
 
